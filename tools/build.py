@@ -103,7 +103,8 @@ def integrate(kernel: Path, p: dict):
                               (next_root, "0008-next-selinux-hide-fd-parity.patch"),
                               (next_root, "0009-next-selinux-hide-xposed-types.patch"),
                               (kernel, "0006-redfin-avc-audit-scrub.patch"),
-                              (kernel, "0007-selinuxfs-hide-dirty-sepolicy.patch")):
+                              (kernel, "0007-selinuxfs-hide-dirty-sepolicy.patch"),
+                              (kernel, "0010-selinuxfs-subtract-injected-bits.patch")):
         location = str(ROOT / "patches" / patch)
         run(["git", "-C", str(repository), "apply", "--check", location])
         run(["git", "-C", str(repository), "apply", location])

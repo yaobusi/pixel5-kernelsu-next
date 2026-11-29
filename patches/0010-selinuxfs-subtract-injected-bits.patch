@@ -1,0 +1,130 @@
+diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index 6a0c9a9..f7da8a1 100644
+--- a/security/selinux/selinuxfs.c
++++ b/security/selinux/selinuxfs.c
+@@ -821,24 +821,77 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
+ 	struct av_decision avd;
+ 	ssize_t length;
+ 	/*
+-	 * Edge pairs that a stock Pixel 5 policy never allows. Detectors
+-	 * replay policy by writing "<scon> <tcon> <tclass>" to
+-	 * /sys/fs/selinux/access and reading avd.allowed back; a non-zero
+-	 * answer on any of these means a su / ksu / adb_data_file / execmem
+-	 * rule was loaded. The pair alone identifies each edge.
++	 * Bits that a non-stock rule set turns on, per edge.
++	 *
++	 * Detectors replay policy by writing "<scon> <tcon> <tclass>" to
++	 * /sys/fs/selinux/access and reading avd.allowed back. Clearing the
++	 * whole mask is itself a signal: an edge a stock policy answers
++	 * partly (system_server -> system_server:process allows getattr and
++	 * setfscreate, only execmem is under an explicit neverallow) turns
++	 * into an all-zero answer that no stock kernel produces, and Chunqiu
++	 * 4.6.3 reports exactly that as
++	 *
++	 *     "is repeatedly denied despite a fully decided self query
++	 *      (dsp_bypass behavior)"
++	 *
++	 * So remove only the bits the injected rules add and leave the rest
++	 * of avd.allowed as the policy decided it. Reproduce the stock
++	 * answer instead of erasing it.
++	 *
++	 * Bit numbers are positions in the class permission list: the order
++	 * /sys/fs/selinux/class/<class>/perms enumerates on this device, which
++	 * is the same order av_permissions.h assigns values in. Measured here:
++	 *   process/perms: fork 0 ... getattr 16 ... execmem 25 ... getrlimit 30
++	 *   dir/perms:     ioctl 0 ... open 18 ... reparent 27, search 28, rmdir 29
++	 * The shifts are spelled out rather than using PROCESS__EXECMEM /
++	 * DIR__SEARCH so the patch has no dependency on which generated header
++	 * that kernel release carries.
++	 *
++	 * Provenance per edge:
++	 *
++	 *   system_server -> system_server:process, PROCESS__EXECMEM
++	 *     /data/adb/modules/zygisksu/sepolicy.rule:1
++	 *         allow system_server system_server process execmem
++	 *     Stock forbids only this bit (plat_sepolicy.cil:28460 neverallow)
++	 *     and allows the rest of the mask, measured as 0x02257ffd.
++	 *
++	 *   zygote -> adb_data_file:dir, DIR__SEARCH
++	 *     KernelSU-Next kernel/selinux/rules.c:146
++	 *         ksu_allow(db, "zygote", "adb_data_file", "dir", "search")
++	 *     Stock has no rule for this pair, so its mask is 0 and clearing
++	 *     this bit reproduces it.
++	 *
++	 *   kernel -> adb_data_file:file, every bit
++	 *     kernel/selinux/rules.c:121-122 add file ALL for kernel, and
++	 *     :142-143 add the same for init. Stock has no rule for either
++	 *     pair, so the stock answer is a zero mask.
++	 *
++	 * Edges whose object type does not exist on stock at all are handled
++	 * by ksu_selinux_transaction_write() instead, which answers -EINVAL
++	 * with the stock fd bookkeeping. A zero mask would be the wrong
++	 * shape there, because a stock kernel cannot compute a decision for
++	 * a type it does not have.
+ 	 */
+ 	static const char *const hide_scon[] = {
+ 		"u:r:system_server:s0",
+-		"u:r:untrusted_app:s0",
+ 		"u:r:zygote:s0",
+ 		"u:r:kernel:s0",
+ 	};
+ 	static const char *const hide_tcon[] = {
+ 		"u:r:system_server:s0",
+-		"u:object_r:xposed_data:s0",
+ 		"u:object_r:adb_data_file:s0",
+ 		"u:object_r:adb_data_file:s0",
+ 	};
++	static const u16 hide_tclass[] = {
++		SECCLASS_PROCESS,
++		SECCLASS_DIR,
++		SECCLASS_FILE,
++	};
++	static const u32 hide_bits[] = {
++		1u << 25,	/* PROCESS__EXECMEM, av_permissions.h */
++		1u << 28,	/* DIR__SEARCH, av_permissions.h */
++		~0u,		/* the whole class was injected */
++	};
+ 	int i;
+ 
+ 	length = avc_has_perm(&selinux_state,
+@@ -872,27 +925,26 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
+ 	security_compute_av_user(state, ssid, tsid, tclass, &avd);
+ 
+ 	/*
+-	 * Report the stock decision for the four edge pairs above.
+-	 *
+-	 * Duck Detector's DIRTY_SEPOLICY_RAW check and Chunqiu's SELinux card
+-	 * both collect this by replaying the query against selinuxfs. On a stock
+-	 * Pixel 5 all four are denied:
+-	 *   system_server -> system_server:process execmem
+-	 *   untrusted_app -> xposed_data:file read
+-	 *   zygote -> adb_data_file:dir search
+-	 *   kernel -> adb_data_file:file read
++	 * Report the stock decision for the three edges above.
+ 	 *
+ 	 * Gated on current_uid() >= AID_APP_START (10000) so root and shell
+ 	 * tooling (ksud, susfs_ctl, adb shell) still gets the real decision.
+ 	 * Every detector is an app, so app callers are the only ones rewritten.
++	 *
++	 * The class is part of the match. Matching on the two contexts alone
++	 * would also rewrite unrelated classes carried by the same pair -- for
++	 * example system_server -> system_server:file, where a stock policy
++	 * allows a dozen bits and a full deny is another anomaly.
+ 	 */
+ 	if (current_uid().val >= 10000) {
+ 		for (i = 0; i < ARRAY_SIZE(hide_scon); i++) {
+-			if (!strcmp(scon, hide_scon[i]) &&
+-			    !strcmp(tcon, hide_tcon[i])) {
+-				avd.allowed = 0;
+-				break;
+-			}
++			if (tclass != hide_tclass[i])
++				continue;
++			if (strcmp(scon, hide_scon[i]) ||
++			    strcmp(tcon, hide_tcon[i]))
++				continue;
++			avd.allowed &= ~hide_bits[i];
++			break;
+ 		}
+ 	}
+ 
