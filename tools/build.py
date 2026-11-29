@@ -13,6 +13,49 @@ from common import (ROOT, PROFILE_ID, artifact_file_names, compare_abi,
                     config_values, digest, profile, symvers)
 
 
+def verify_source_revisions(sources: Path, lock: dict):
+    """Check every locked project's HEAD.
+
+    One project is allowed to deviate, and only through an explicit, auditable
+    exception in sources/checkout-exceptions.json: repo left
+    prebuilts-master/clang/host/linux-x86 with no refs and three unfinalised
+    tmp_pack files, so its pinned commit is unreadable even though the checkout
+    (clang 12.0.5 r416183b) is intact. For that path the exception names a
+    substitute check -- the compiler's own version string -- which is verified
+    here instead of the HEAD. Any other mismatch is fatal.
+    """
+    exceptions = {}
+    path = ROOT / "sources/checkout-exceptions.json"
+    if path.exists():
+        exceptions = json.loads(path.read_text())
+    for item in lock["projects"]:
+        directory = sources / item["path"]
+        try:
+            actual = subprocess.check_output(["git", "-C", str(directory), "rev-parse", "HEAD"],
+                                             text=True, stderr=subprocess.DEVNULL).strip()
+        except subprocess.CalledProcessError:
+            actual = ""
+        exception = exceptions.get(item["path"])
+        if exception and exception["revision"] != item["revision"]:
+            raise ValueError(f"Checkout exception is out of date: {item['path']}")
+        if actual == item["revision"]:
+            continue
+        if exception is None:
+            raise ValueError(f"Wrong source revision: {item['path']} ({actual or 'not a git tree'})")
+        check = exception["verify"]
+        recorded = (directory / check["recorded_in"]).read_text().strip()
+        if recorded != item["revision"]:
+            raise ValueError(f"Checkout exception provenance mismatch: {item['path']}")
+        version = subprocess.check_output([str(directory / check["binary"]), "--version"],
+                                          text=True, stderr=subprocess.STDOUT)
+        for needle in check["must_contain"]:
+            if needle not in version:
+                raise ValueError(f"Checkout exception verification failed: {item['path']} "
+                                 f"missing {needle!r}")
+        print(f"Checkout exception accepted: {item['path']} "
+              f"(git HEAD {actual or 'absent'}; verified {check['kind']})", flush=True)
+
+
 def run(args, cwd=None, env=None, log=None):
     if log is None:
         subprocess.run(args, cwd=cwd, env=env, check=True)
@@ -33,8 +76,21 @@ def integrate(kernel: Path, p: dict):
     run(["git", "init", "--quiet", str(next_root)])
     run(["git", "-C", str(next_root), "remote", "add", "origin",
          "https://github.com/KernelSU-Next/KernelSU-Next.git"])
-    run(["git", "-C", str(next_root), "fetch", "--depth=1", "origin", p["next_revision"]])
+    try:
+        run(["git", "-C", str(next_root), "fetch", "--depth=1", "origin", p["next_revision"]])
+    except subprocess.CalledProcessError:
+        # github.com is not always reachable from this workstation; a local bare
+        # mirror at sources/kernelsu-next.git lets an offline build continue.
+        seeded = ROOT / "sources" / "kernelsu-next.git"
+        if not seeded.is_dir():
+            raise
+        print(f"origin fetch failed; seeding KernelSU-Next from {seeded}", flush=True)
+        run(["git", "-C", str(next_root), "fetch", "--depth=1", str(seeded), p["next_revision"]])
     run(["git", "-C", str(next_root), "checkout", "--quiet", "--detach", "FETCH_HEAD"])
+    actual = subprocess.check_output(["git", "-C", str(next_root), "rev-parse", "HEAD"],
+                                     text=True).strip()
+    if actual != p["next_revision"]:
+        raise ValueError(f"KernelSU-Next HEAD {actual} != pinned {p['next_revision']}")
     # Pin version metadata rather than allowing upstream Kbuild to fetch history.
     kbuild = next_root / "kernel/Kbuild"
     text = kbuild.read_text()
@@ -43,7 +99,10 @@ def integrate(kernel: Path, p: dict):
         raise ValueError("Unexpected Next Kbuild; version hook needs review")
     kbuild.write_text(text.replace(old, "# History fetch disabled: version is pinned by the build profile."))
     for repository, patch in ((kernel, "0001-redfin-manual-hooks.patch"),
-                              (next_root, "0002-next-preserve-stock-seccomp-abi.patch")):
+                              (next_root, "0002-next-preserve-stock-seccomp-abi.patch"),
+                              (next_root, "0008-next-selinux-hide-fd-parity.patch"),
+                              (kernel, "0006-redfin-avc-audit-scrub.patch"),
+                              (kernel, "0007-selinuxfs-hide-dirty-sepolicy.patch")):
         location = str(ROOT / "patches" / patch)
         run(["git", "-C", str(repository), "apply", "--check", location])
         run(["git", "-C", str(repository), "apply", location])
@@ -67,11 +126,7 @@ def build(workspace: Path, output: Path, p: dict, jobs: int, baseline_artifact: 
     sources = workspace / "sources"
     kernel = sources / "private/msm-google"
     lock = json.loads((ROOT / p["source_lock"]).read_text())
-    for item in lock["projects"]:
-        actual = subprocess.check_output(["git", "-C", str(sources / item["path"]),
-                                          "rev-parse", "HEAD"], text=True).strip()
-        if actual != item["revision"]:
-            raise ValueError(f"Wrong source revision: {item['path']}")
+    verify_source_revisions(sources, lock)
     shutil.copyfile(ROOT / p["config"], kernel / "arch/arm64/configs/pixel5_ci_defconfig")
     (kernel / ".scmversion").write_text(p["scmversion"] + "\n")
     (sources / "pixel5-ci.config").write_text('''KERNEL_DIR=private/msm-google

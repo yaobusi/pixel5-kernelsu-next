@@ -1,0 +1,41 @@
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -306,11 +306,35 @@
+ 
+ 	if (!ksu_should_destroy_context(kbuf))
+ 		goto skip_destroy;
+ 
+-	// or copy_to_user? is it writable? or we vm_mmap? or hunt for writable section on start_stack again?
+-	// NOTE: if this is 'timeable', to equalize, we should call selinux_transaction_write_fn before ret EINVAL
+-	pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
++	/*
++	 * Consume the transaction before answering, exactly as the real
++	 * handler would.
++	 *
++	 * selinux_transaction_write() -> simple_transaction_get() allocates the
++	 * response page, stores it in file->private_data, and thereby enforces
++	 * "only one write allowed per open": the second write on the same fd
++	 * fails with -EBUSY. A caller that gets -EINVAL without that page being
++	 * allocated can immediately retry the same write on the same fd and get
++	 * -EINVAL again, while every stock failure path answers -EBUSY. That
++	 * difference in fd bookkeeping, not the errno, is what separates this
++	 * hook from a stock kernel.
++	 *
++	 * A stock policy has no ksu type at all, so -EINVAL is the correct and
++	 * expected answer for these contexts; only the side effect was missing.
++	 * Errors from the allocation are propagated unchanged, which also
++	 * matches the real path (-EFBIG for oversize, -ENOMEM when out of
++	 * memory, -EBUSY on the second write).
++	 */
++	{
++		char *consumed = simple_transaction_get(file, buf, size);
++
++		if (IS_ERR(consumed))
++			return PTR_ERR(consumed);
++	}
++
++	pr_debug("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+ 	return -EINVAL;
+ 
+ skip_destroy:
+ 	return selinux_transaction_write_fn(file, buf, size, pos);

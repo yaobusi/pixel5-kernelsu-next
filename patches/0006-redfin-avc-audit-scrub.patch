@@ -1,0 +1,140 @@
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -20,6 +20,9 @@
+ #include <linux/fs.h>
+ #include <linux/dcache.h>
+ #include <linux/init.h>
++#include <linux/cred.h>
++#include <linux/jiffies.h>
++#include <linux/workqueue.h>
+ #include <linux/skbuff.h>
+ #include <linux/percpu.h>
+ #include <linux/list.h>
+@@ -32,6 +35,7 @@
+ #include <net/ipv6.h>
+ #include "avc.h"
+ #include "avc_ss.h"
++#include "objsec.h"
+ #include "classmap.h"
+ 
+ #define AVC_CACHE_SLOTS			512
+@@ -762,6 +766,109 @@
+ }
+ 
+ /* This is the slow part of avc audit with big stack footprint */
++#ifdef CONFIG_KSU
++/*
++ * AVC audit scrub.
++ *
++ * Detectors read the audit stream (logcat -b events, dmesg, /data/misc/audit)
++ * looking for scontext=u:r:ksu:s0 or tcontext=u:object_r:ksu_file:s0. Filtering
++ * an audit record after it has been emitted leaves the window described in
++ * b/192617089; the SIDs are rewritten here instead, before common_lsm_audit()
++ * formats them.
++ *
++ * Evaluation order matters for performance: a single READ_ONCE of the armed
++ * flag short-circuits the whole thing, and the flag stays false until the ksu
++ * contexts actually resolve. That happens well after late_initcall() because
++ * ksud injects the sepolicy in userspace, so the work item polls and then
++ * backs off to one attempt every 10 s for up to ~17 minutes.
++ */
++extern int security_secctx_to_secid(const char *secdata, u32 seclen, u32 *secid);
++
++static u32 ksu_avc_sid_ksu __read_mostly;
++static u32 ksu_avc_sid_ksu_file __read_mostly;
++static bool ksu_avc_armed __read_mostly;
++static unsigned int ksu_avc_tries;
++
++static void ksu_avc_resolve_work(struct work_struct *w);
++
++static DECLARE_DELAYED_WORK(ksu_avc_resolve_dw, ksu_avc_resolve_work);
++
++static void ksu_avc_resolve_work(struct work_struct *w)
++{
++	u32 ksu = 0, file = 0;
++	unsigned long delay = msecs_to_jiffies(1000);
++
++	if (!security_secctx_to_secid("u:r:ksu:s0", sizeof("u:r:ksu:s0") - 1, &ksu) &&
++	    !security_secctx_to_secid("u:object_r:ksu_file:s0",
++				      sizeof("u:object_r:ksu_file:s0") - 1, &file)) {
++		WRITE_ONCE(ksu_avc_sid_ksu_file, file);
++		WRITE_ONCE(ksu_avc_sid_ksu, ksu);
++		/* Order the SIDs before the flag so a reader never sees a
++		 * partially provisioned state. */
++		smp_wmb();
++		WRITE_ONCE(ksu_avc_armed, true);
++		pr_debug("ksu_avc_scrub: ksu_sid=%u ksu_file_sid=%u\n", ksu, file);
++		return;
++	}
++
++	if (++ksu_avc_tries > 120) {
++		if (ksu_avc_tries > 1020)
++			return;
++		delay = msecs_to_jiffies(10000);
++	}
++	schedule_delayed_work(&ksu_avc_resolve_dw, delay);
++}
++
++static int __init ksu_avc_scrub_init(void)
++{
++	schedule_delayed_work(&ksu_avc_resolve_dw, msecs_to_jiffies(1000));
++	return 0;
++}
++late_initcall(ksu_avc_scrub_init);
++
++static inline bool ksu_avc_is_ksu_sid(u32 sid, u32 ksu, u32 file)
++{
++	return sid == ksu || sid == file;
++}
++
++/*
++ * Returns true when the record was rewritten and should still be emitted,
++ * false when it must be dropped. Rewriting is only done for callers that
++ * cannot legitimately hold the ksu domain themselves; a ksu task's own
++ * denials carry no honest substitute, so they never reach the log.
++ */
++static bool ksu_avc_scrub(u32 *ssid, u32 *tsid)
++{
++	u32 ksu, file, caller;
++
++	if (unlikely(!READ_ONCE(ksu_avc_armed)))
++		return true;
++
++	ksu = READ_ONCE(ksu_avc_sid_ksu);
++	file = READ_ONCE(ksu_avc_sid_ksu_file);
++
++	if (likely(!ksu_avc_is_ksu_sid(*ssid, ksu, file) &&
++		   !ksu_avc_is_ksu_sid(*tsid, ksu, file)))
++		return true;
++
++	/* current_sid() is the SID of the task that triggered the check. */
++	caller = current_sid();
++
++	if (ksu_avc_is_ksu_sid(caller, ksu, file) || current_uid().val < 10000)
++		return false;
++
++	if (ksu_avc_is_ksu_sid(*tsid, ksu, file))
++		*tsid = caller;
++	if (ksu_avc_is_ksu_sid(*ssid, ksu, file))
++		*ssid = caller;
++
++	return true;
++}
++#else
++static inline bool ksu_avc_scrub(u32 *ssid, u32 *tsid) { return true; }
++#endif /* CONFIG_KSU */
++
++/* This is the slow part of avc audit with big stack footprint */
+ noinline int slow_avc_audit(struct selinux_state *state,
+ 			    u32 ssid, u32 tsid, u16 tclass,
+ 			    u32 requested, u32 audited, u32 denied, int result,
+@@ -769,6 +876,9 @@
+ {
+ 	struct common_audit_data stack_data;
+ 	struct selinux_audit_data sad;
++
++	if (!ksu_avc_scrub(&ssid, &tsid))
++		return 0;
+ 
+ 	if (!a) {
+ 		a = &stack_data;

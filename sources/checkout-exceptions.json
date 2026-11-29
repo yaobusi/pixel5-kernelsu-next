@@ -1,0 +1,15 @@
+{
+  "prebuilts-master/clang/host/linux-x86": {
+    "revision": "537e01a6ff78760ee5b69597efdbc47bc721058d",
+    "reason": "repo's fetch for this project never completed: .repo/projects/prebuilts-master/clang/host/linux-x86.git has an empty refs/packed-refs and the object store holds three unfinalised tmp_pack_* files, so the pinned commit cannot be read with git cat-file. The working tree itself is intact and is what the build consumes.",
+    "verify": {
+      "kind": "clang-version",
+      "binary": "clang-r416183b/bin/clang",
+      "must_contain": [
+        "clang version 12.0.5",
+        "r416183b"
+      ],
+      "recorded_in": ".upstream-revision"
+    }
+  }
+}
