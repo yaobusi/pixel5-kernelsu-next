@@ -101,6 +101,7 @@ def integrate(kernel: Path, p: dict):
     for repository, patch in ((kernel, "0001-redfin-manual-hooks.patch"),
                               (next_root, "0002-next-preserve-stock-seccomp-abi.patch"),
                               (next_root, "0008-next-selinux-hide-fd-parity.patch"),
+                              (next_root, "0009-next-selinux-hide-xposed-types.patch"),
                               (kernel, "0006-redfin-avc-audit-scrub.patch"),
                               (kernel, "0007-selinuxfs-hide-dirty-sepolicy.patch")):
         location = str(ROOT / "patches" / patch)

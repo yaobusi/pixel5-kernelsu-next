@@ -1,0 +1,38 @@
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -674,12 +674,35 @@
+ {
+ 	if (ksu_register_feature_handler(&selinux_hide_status_handler))
+ 		pr_err("ksu_selinux_hide: failed to register feature handler\n");
+ 
+ 	ksu_add_probe_to_list(KSU_SEPOLICY_CMD_TYPE, (const char *[]){ KERNEL_SU_DOMAIN, NULL });
+ 	ksu_add_probe_to_list(KSU_SEPOLICY_CMD_TYPE, (const char *[]){ KERNEL_SU_FILE, NULL });
++	/*
++	 * Xposed-compatible frameworks (Vector, LSPosed lineage) declare their
++	 * own file types from module sepolicy:
++	 *
++	 *     type xposed_file file_type
++	 *     type xposed_data file_type
++	 *
++	 * Those names land in the live policy, so an unprivileged app can prove
++	 * they exist without root: /sys/fs/selinux/context resolves them, and
++	 * /sys/fs/selinux/access answers a query that mentions them (the module
++	 * rule "allow * xposed_data {file dir} *" makes that answer all ones).
++	 * A stock Pixel 5 policy has neither name, so both probes come back
++	 * empty there. Track them like the two ksu types and an app caller gets
++	 * -EINVAL, which is what a stock policy answers for a type it does not
++	 * have.
++	 *
++	 * The lookup pads the query and the stored name with ':', so a single
++	 * "xposed_data" entry also covers the u:r:xposed_data:s0 spelling.
++	 * The hook only runs for uid >= 10000 with TIF_SECCOMP, so the framework
++	 * daemon (root, ksu domain) still resolves its own types.
++	 */
++	ksu_add_probe_to_list(KSU_SEPOLICY_CMD_TYPE, (const char *[]){ "xposed_data", NULL });
++	ksu_add_probe_to_list(KSU_SEPOLICY_CMD_TYPE, (const char *[]){ "xposed_file", NULL });
+ 	kthread_run(ksu_hide_init_thread, NULL, "ksu_selinux_hide_init");
+ }
+ 
+ void __exit ksu_selinux_hide_exit(void)
+ {
+ 	ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
