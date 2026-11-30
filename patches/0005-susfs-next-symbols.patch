@@ -1,11 +1,94 @@
+diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
+index 6c48a53a..fe68ae7d 100644
 --- a/kernel/kallsyms.c
 +++ b/kernel/kallsyms.c
-@@ -662,7 +662,7 @@
+@@ -662,7 +662,88 @@ static int s_show(struct seq_file *m, void *p)
  			   iter->type, iter->name);
  #else
  	{
 -		if (strstr(iter->name, "ksu_") || !strncmp(iter->name, "susfs_", 6) || !strncmp(iter->name, "ksud", 4)) {
 +		if (strstr(iter->name, "ksu_") || strstr(iter->name, "kernelsu") || !strncmp(iter->name, "susfs_", 6) || !strncmp(iter->name, "ksud", 4)) {
++			return 0;
++		}
++		if (strcmp(iter->name, "add_rule") == 0 || strcmp(iter->name, "add_rule_raw") == 0 ||
++		    strcmp(iter->name, "add_try_umount") == 0 || strcmp(iter->name, "add_type") == 0 ||
++		    strcmp(iter->name, "add_type_rule") == 0 ||
++		    strcmp(iter->name, "add_typeattribute") == 0 ||
++		    strcmp(iter->name, "add_xperm_rule") == 0 ||
++		    strcmp(iter->name, "add_xperm_rule_raw") == 0 ||
++		    strcmp(iter->name, "allowed_for_su") == 0 || strcmp(iter->name, "always_allow") == 0 ||
++		    strcmp(iter->name, "avc_spoof_feature_get") == 0 ||
++		    strcmp(iter->name, "avc_spoof_feature_set") == 0 ||
++		    strcmp(iter->name, "cache_sid") == 0 || strcmp(iter->name, "disable_seccomp") == 0 ||
++		    strcmp(iter->name, "do_check_safemode") == 0 ||
++		    strcmp(iter->name, "do_disable_escape_to_root") == 0 ||
++		    strcmp(iter->name, "do_get_allow_list") == 0 ||
++		    strcmp(iter->name, "do_get_allow_list_common") == 0 ||
++		    strcmp(iter->name, "do_get_app_profile") == 0 ||
++		    strcmp(iter->name, "do_get_deny_list") == 0 ||
++		    strcmp(iter->name, "do_get_feature") == 0 ||
++		    strcmp(iter->name, "do_get_hook_mode") == 0 || strcmp(iter->name, "do_get_info") == 0 ||
++		    strcmp(iter->name, "do_get_info_legacy") == 0 ||
++		    strcmp(iter->name, "do_get_manager_appid") == 0 ||
++		    strcmp(iter->name, "do_get_sulog_fd") == 0 ||
++		    strcmp(iter->name, "do_get_version_tag") == 0 ||
++		    strcmp(iter->name, "do_get_wrapper_fd") == 0 ||
++		    strcmp(iter->name, "do_grant_root") == 0 || strcmp(iter->name, "do_manage_mark") == 0 ||
++		    strcmp(iter->name, "do_new_get_allow_list") == 0 ||
++		    strcmp(iter->name, "do_new_get_allow_list_common") == 0 ||
++		    strcmp(iter->name, "do_new_get_deny_list") == 0 ||
++		    strcmp(iter->name, "do_nuke_ext4_sysfs") == 0 ||
++		    strcmp(iter->name, "do_persistent_allow_list") == 0 ||
++		    strcmp(iter->name, "do_report_event") == 0 ||
++		    strcmp(iter->name, "do_set_app_profile") == 0 ||
++		    strcmp(iter->name, "do_set_feature") == 0 ||
++		    strcmp(iter->name, "do_set_init_pgrp") == 0 ||
++		    strcmp(iter->name, "do_set_sepolicy") == 0 ||
++		    strcmp(iter->name, "do_uid_granted_root") == 0 ||
++		    strcmp(iter->name, "do_uid_should_umount") == 0 ||
++		    strcmp(iter->name, "escape_to_root_for_adb_root") == 0 ||
++		    strcmp(iter->name, "escape_to_root_for_init") == 0 ||
++		    strcmp(iter->name, "escape_with_root_profile") == 0 ||
++		    strcmp(iter->name, "filenametr_cmp") == 0 ||
++		    strcmp(iter->name, "filenametr_hash") == 0 ||
++		    strcmp(iter->name, "get_avtab_node") == 0 ||
++		    strcmp(iter->name, "get_pkg_from_apk_dir_path") == 0 ||
++		    strcmp(iter->name, "get_sid") == 0 || strcmp(iter->name, "getenforce") == 0 ||
++		    strcmp(iter->name, "handle_sepolicy") == 0 ||
++		    strcmp(iter->name, "handle_sepolicy_fn") == 0 ||
++		    strcmp(iter->name, "initialize_fake_status") == 0 ||
++		    strcmp(iter->name, "is_init") == 0 || strcmp(iter->name, "is_init_rc") == 0 ||
++		    strcmp(iter->name, "is_manager_apk") == 0 || strcmp(iter->name, "is_uid_exist") == 0 ||
++		    strcmp(iter->name, "is_zygote") == 0 ||
++		    strcmp(iter->name, "kernel_adb_root_feature_get") == 0 ||
++		    strcmp(iter->name, "kernel_adb_root_feature_set") == 0 ||
++		    strcmp(iter->name, "kernel_umount_feature_get") == 0 ||
++		    strcmp(iter->name, "kernel_umount_feature_set") == 0 ||
++		    strcmp(iter->name, "load_module_rc_once") == 0 ||
++		    strcmp(iter->name, "manager_or_root") == 0 ||
++		    strcmp(iter->name, "nuke_ext4_sysfs") == 0 ||
++		    strcmp(iter->name, "on_boot_completed") == 0 ||
++		    strcmp(iter->name, "on_module_mounted") == 0 ||
++		    strcmp(iter->name, "on_post_fs_data") == 0 ||
++		    strcmp(iter->name, "on_post_fs_data_cbfun") == 0 ||
++		    strcmp(iter->name, "only_manager") == 0 || strcmp(iter->name, "only_root") == 0 ||
++		    strcmp(iter->name, "path_mount") == 0 || strcmp(iter->name, "release_perm_data") == 0 ||
++		    strcmp(iter->name, "search_manager") == 0 ||
++		    strcmp(iter->name, "selinux_hide_status_feature_get") == 0 ||
++		    strcmp(iter->name, "selinux_hide_status_feature_set") == 0 ||
++		    strcmp(iter->name, "sepol_expected_argc") == 0 ||
++		    strcmp(iter->name, "set_type_state") == 0 || strcmp(iter->name, "setenforce") == 0 ||
++		    strcmp(iter->name, "setup_groups") == 0 || strcmp(iter->name, "setup_mount_ns") == 0 ||
++		    strcmp(iter->name, "setup_selinux") == 0 ||
++		    strcmp(iter->name, "stop_execve_hook") == 0 ||
++		    strcmp(iter->name, "stop_init_rc_hook") == 0 ||
++		    strcmp(iter->name, "strncpy_from_user_nofault") == 0 ||
++		    strcmp(iter->name, "su_compat_feature_get") == 0 ||
++		    strcmp(iter->name, "su_compat_feature_set") == 0 ||
++		    strcmp(iter->name, "sulog_feature_get") == 0 ||
++		    strcmp(iter->name, "sulog_feature_set") == 0 ||
++		    strcmp(iter->name, "track_throne") == 0 || strcmp(iter->name, "umount_tw_func") == 0 ||
++		    strcmp(iter->name, "unwatch_one_dir") == 0 || strcmp(iter->name, "watch_one_dir") == 0) {
  			return 0;
  		}
  		seq_printf(m, "%px %c %s\n", value,
